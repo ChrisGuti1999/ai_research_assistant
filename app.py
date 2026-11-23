@@ -63,6 +63,27 @@ with st.sidebar:
         help="Number of evidence chunks supplied to the LLM."
     )
 
+
+    # V3: Optional cross-encoder reranking (RAG mode only)
+    use_reranking = False
+
+    if mode.startswith("RAG"):
+        use_reranking = st.checkbox(
+            "Enable cross-encoder reranking",
+            value=False,
+            help=(
+                "Retrieve 10 candidates from ChromaDB, "
+                "rerank them with a cross-encoder, "
+                "and send the best passages to the LLM."
+            ),
+        )
+
+        if use_reranking:
+            st.caption(
+                f"ChromaDB top 10 → Cross-encoder → Top {top_k}"
+            )
+
+
     # Retrieve filenames from indexed ChromaDB metadata
     try:
         collection = get_collection()
@@ -111,8 +132,11 @@ if st.button('Research', type='primary'):
                     result = answer_question(
                         question,
                         top_k=top_k,
-                        source_filter=source_filter
+                        source_filter=source_filter,
+                        rerank=use_reranking,
+                        candidate_k=10,
                     )
+
                 else:
                     result = agent_answer(
                         question,
@@ -125,19 +149,53 @@ if st.button('Research', type='primary'):
             st.caption(f"Mode: {result['mode']} | Latency: {result['latency_seconds']}s | "
                        f"Input tokens: {result['input_tokens']} | Output tokens: {result['output_tokens']}")
         
-            st.caption(f"Retrieval depth: {top_k} | "
-                        f"Source: {display_source(selected_source)}"
-)
-            st.subheader('Retrieved passages')
-            for i, source in enumerate(result['sources'], 1):
-                
+            
+            if mode.startswith("RAG"):
+                if use_reranking:
+                    retrieval_method = (
+                        f"Reranked: 10 candidates → top {top_k}"
+                    )
+                else:
+                    retrieval_method = f"Vector search: top {top_k}"
+            else:
+                retrieval_method = f"Agent search: top {top_k}"
+
+            st.caption(
+                f"Retrieval: {retrieval_method} | "
+                f"Source: {display_source(selected_source)}"
+            )
+
+
+            st.subheader("Retrieved passages")
+
+            for i, source in enumerate(result["sources"], 1):
 
                 with st.expander(
                     f"[{i}] {display_source(source['source'])} "
                     f"— Page {source['page']}"
                 ):
-                    st.caption(f"Original source: {source['source']}")
+                    st.caption(
+                        f"Original source: {source['source']}"
+                    )
+
+                    # Show cross-encoder score when reranking is enabled
+                    if "rerank_score" in source:
+                        st.caption(
+                            f"Cross-encoder relevance: "
+                            f"{source['rerank_score']:.3f} "
+                            f"(higher is better)"
+                        )
+
+                    # Original ChromaDB distance
+                    if "distance" in source:
+                        st.caption(
+                            f"ChromaDB distance: "
+                            f"{source['distance']:.3f} "
+                            f"(lower is closer)"
+                        )
+
                     st.write(source["text"])
+
 
         except Exception as exc:
             st.error(f'Problem: {exc}')
